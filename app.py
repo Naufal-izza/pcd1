@@ -1,80 +1,121 @@
-import streamlit as st
-from PIL import Image
-from ultralytics import YOLO
+import io
 from collections import Counter
 from pathlib import Path
+import streamlit as st
+from PIL import Image, ImageDraw, ImageFont
+from ultralytics import YOLO
 
-st.set_page_config(
-    page_title="Deteksi Penyakit Daun Tomat",
-    page_icon="🍅",
-    layout="centered",
-)
-st.title("Deteksi Penyakit Daun Tomat")
-st.caption("Model: YOLOv8s (CSPDarknet) - 100 Epoch")
+st.set_page_config(page_title="Deteksi Penyakit Daun Tomat", page_icon="🍅", layout="wide")
 
 MODEL_PATH = Path(__file__).parent / "best.pt"
 
+INFO_PENYAKIT = {
+    "late blight": "Bercak basah cokelat kehitaman yang cepat melebar. Pangkas daun sakit dan kurangi kelembapan.",
+    "early blight": "Bercak cokelat berbentuk lingkaran konsentris pada daun tua. Buang daun bawah dan jaga jarak tanam.",
+    "bacterial spot": "Bintik kecil hitam/cokelat basah pada daun. Hindari menyiram daun dan sterilkan alat pangkas.",
+    "leaf mold": "Bercak kuning di atas daun dan jamur zaitun di bawahnya. Perbaiki sirkulasi udara.",
+    "septoria": "Bercak bulat kecil berpusat abu-abu bertepi cokelat. Bersihkan sisa daun gugur dan siram ke akar.",
+    "target spot": "Bercak cokelat berpola cincin samar. Jaga ventilasi dan buang daun yang terinfeksi berat.",
+    "spider mite": "Bintik kuning halus akibat tungau. Semprot bagian bawah daun dengan air atau minyak nimba.",
+    "yellow leaf curl": "Daun menggulung dan menguning akibat virus dari kutu kebul. Kendalikan hama dan pisahkan tanaman sakit.",
+    "mosaic": "Pola belang hijau muda-tua akibat virus. Sterilkan alat kebun dan pisahkan tanaman terinfeksi.",
+    "leaf miner": "Garis putih berkelok akibat larva penggorok daun. Petik daun parah dan pasang perangkap kuning.",
+    "healthy": "Daun tampak sehat tanpa gejala penyakit. Pertahankan penyiraman dan pemupukan rutin.",
+}
+
+def cari_info(label):
+    teks = label.lower().replace("_", " ")
+    for kunci, desc in INFO_PENYAKIT.items():
+        if kunci in teks or kunci.replace(" ", "") in teks.replace(" ", ""):
+            return desc
+    return "Periksa kondisi fisik daun secara langsung dan pisahkan jika gejala mulai menyebar."
+
+def gambar_kotak(img, boxes, names):
+    w, h = img.size
+    pad = 36
+    canvas = Image.new("RGB", (w + pad * 2, h + pad * 2), "white")
+    canvas.paste(img, (pad, pad))
+    draw = ImageDraw.Draw(canvas)
+    try:
+        font = ImageFont.load_default(size=max(14, min(22, w // 32)))
+    except TypeError:
+        font = ImageFont.load_default()
+
+    for coords, cls_id, score in zip(boxes.xyxy.tolist(), boxes.cls.tolist(), boxes.conf.tolist()):
+        label = str(names[int(cls_id)])
+        teks = f"{label} {float(score) * 100:.1f}%"
+        warna = "#16a34a" if ("healthy" in label.lower() or "sehat" in label.lower()) else "#e11d48"
+        x1, y1, x2, y2 = [int(v) + pad for v in coords]
+        draw.rectangle([x1, y1, x2, y2], outline=warna, width=4)
+        bbox = draw.textbbox((0, 0), teks, font=font)
+        tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+        lx = max(2, min(x1, canvas.width - tw - 14))
+        ly = max(2, y1 - th - 10)
+        draw.rectangle([lx, ly, lx + tw + 10, ly + th + 6], fill=warna)
+        draw.text((lx + 5, ly + 3 - bbox[1]), teks, fill="white", font=font)
+    return canvas
+
 @st.cache_resource
-def load_model(path: str):
+def load_model(path):
     return YOLO(path)
 
 if not MODEL_PATH.exists():
-    st.error(
-        f"File model tidak ditemukan di `{MODEL_PATH}`. "
-        "Pastikan `best.pt` berada satu folder dengan `app.py`."
-    )
+    st.error("File `best.pt` tidak ditemukan satu folder dengan `app.py`.")
     st.stop()
 
 model = load_model(str(MODEL_PATH))
+daftar_kelas = list(model.names.values())
 
-conf_threshold = st.slider(
-    "Confidence Threshold",
-    min_value=0.10,
-    max_value=0.95,
-    value=0.25,
-    step=0.05,
-)
-uploaded_file = st.file_uploader(
-    "Upload foto daun tomat",
-    type=["jpg", "jpeg", "png", "webp"],
-)
+st.title("🍅 Deteksi Penyakit Daun Tomat")
+st.caption("Model: YOLOv8s (CSPDarknet) • 100 Epoch • Pengolahan Citra Digital")
 
-if uploaded_file is not None:
-    image = Image.open(uploaded_file).convert("RGB")
+with st.sidebar:
+    st.header("Pengaturan")
+    conf = st.slider("Confidence Threshold", 0.10, 0.95, 0.25, 0.05)
+    st.divider()
+    st.write(f"**Jumlah kelas:** {len(daftar_kelas)}")
+    with st.expander("Daftar kelas model"):
+        st.write("\n".join(f"- `{k}`" for k in daftar_kelas))
+
+uploaded = st.file_uploader("Upload foto daun tomat", type=["jpg", "jpeg", "png", "webp"])
+
+if uploaded is None:
+    st.info("Upload foto daun tomat yang jelas dan terang untuk mulai mendeteksi.")
+else:
+    image = Image.open(uploaded).convert("RGB")
+    with st.spinner("Mendeteksi..."):
+        boxes = model.predict(source=image, conf=conf, verbose=False)[0].boxes
+        has_det = boxes is not None and len(boxes) > 0
+        hasil_img = gambar_kotak(image, boxes, model.names) if has_det else image
+
+    labels = [str(model.names[int(c)]) for c in boxes.cls.tolist()] if has_det else []
+    confs = [float(s) * 100 for s in boxes.conf.tolist()] if has_det else []
+    is_sehat = has_det and all("healthy" in l.lower() or "sehat" in l.lower() for l in labels)
+
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Status", "Sehat" if is_sehat else ("Terindikasi Penyakit" if has_det else "Tidak Terdeteksi"))
+    m2.metric("Jumlah Area", len(labels))
+    m3.metric("Confidence Tertinggi", f"{max(confs):.1f}%" if confs else "-")
+
     col1, col2 = st.columns(2)
-
     with col1:
         st.subheader("Gambar Asli")
         st.image(image)
-
-    with st.spinner("Mendeteksi penyakit..."):
-        results = model.predict(source=image, conf=conf_threshold, verbose=False)
-        result = results[0]
-        # result.plot() menghasilkan BGR, dibalik ke RGB
-        annotated_rgb = result.plot()[:, :, ::-1]
-
     with col2:
         st.subheader("Hasil Deteksi")
-        st.image(annotated_rgb)
+        st.image(hasil_img)
 
-    boxes = result.boxes
-    if boxes is not None and len(boxes) > 0:
-        st.subheader("Ringkasan Deteksi")
-        labels = [model.names[int(cls_id)] for cls_id in boxes.cls.tolist()]
-        for label, count in Counter(labels).items():
-            st.write(f"- **{label}**: {count} area terdeteksi")
+    if has_det:
+        buf = io.BytesIO()
+        hasil_img.save(buf, format="PNG")
+        st.download_button("Download Hasil (.png)", buf.getvalue(), "hasil_deteksi.png", "image/png")
 
-        st.subheader("Detail Confidence")
-        rows = [
-            {
-                "Kelas": model.names[int(c)],
-                "Confidence": f"{float(s) * 100:.2f}%",
-            }
-            for c, s in zip(boxes.cls.tolist(), boxes.conf.tolist())
-        ]
-        st.dataframe(rows)
+        st.subheader("Detail & Penanganan")
+        st.dataframe([{"Kelas": l, "Confidence (%)": round(c, 2)} for l, c in zip(labels, confs)], hide_index=True)
+        for lbl, jml in Counter(labels).items():
+            if "healthy" in lbl.lower() or "sehat" in lbl.lower():
+                st.success(f"**{lbl}** ({jml} area): {cari_info(lbl)}")
+            else:
+                st.warning(f"**{lbl}** ({jml} area): {cari_info(lbl)}")
     else:
-        st.info(
-            "Tidak ada penyakit yang terdeteksi pada threshold ini. "
-            "Coba turunkan nilai slider."
-        )
+        st.info("Belum ada deteksi di threshold ini. Coba turunkan slider di sidebar.")
