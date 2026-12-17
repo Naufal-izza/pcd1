@@ -7,6 +7,45 @@ from ultralytics import YOLO
 
 st.set_page_config(page_title="Deteksi Penyakit Daun Tomat", page_icon="🍅", layout="wide")
 
+st.markdown(
+    """<style>
+.stApp { background-color: #fcfdfb; color: #1a2b1e; }
+[data-testid="stSidebar"] { background-color: #edf6ef; border-right: 1px solid #c5e1cb; }
+.tomato-banner {
+    background: linear-gradient(120deg, #b8281c 0%, #d93829 52%, #22703d 100%);
+    padding: 1.4rem 1.8rem;
+    border-radius: 14px;
+    margin-bottom: 1.1rem;
+    box-shadow: 0 6px 18px rgba(184, 40, 28, 0.14);
+}
+.tomato-banner h1 { color: #ffffff !important; margin: 0 0 0.25rem 0; font-size: 1.85rem; }
+.tomato-banner p { color: #f4faf5 !important; margin: 0; font-size: 0.95rem; }
+[data-testid="stMetric"] {
+    background-color: #ffffff;
+    border: 1px solid #c5e1cb;
+    border-left: 5px solid #22703d;
+    border-radius: 10px;
+    padding: 12px 16px;
+}
+[data-testid="stMetricLabel"] { color: #22703d !important; font-weight: 600; }
+[data-testid="stMetricValue"] { color: #b8281c !important; }
+[data-testid="stFileUploaderDropzone"] {
+    background-color: #f4faf5;
+    border: 1.5px dashed #22703d;
+    border-radius: 10px;
+}
+.stDownloadButton > button {
+    background-color: #d93829;
+    color: #ffffff;
+    border: none;
+    border-radius: 8px;
+}
+.stDownloadButton > button:hover { background-color: #b8281c; color: #ffffff; }
+h2, h3 { color: #184f2b; }
+</style>""",
+    unsafe_allow_html=True,
+)
+
 MODEL_PATH = Path(__file__).parent / "best.pt"
 
 INFO_PENYAKIT = {
@@ -44,7 +83,7 @@ def gambar_kotak(img, boxes, names):
     for coords, cls_id, score in zip(boxes.xyxy.tolist(), boxes.cls.tolist(), boxes.conf.tolist()):
         label = str(names[int(cls_id)])
         teks = f"{label} {float(score) * 100:.1f}%"
-        warna = "#16a34a" if ("healthy" in label.lower() or "sehat" in label.lower()) else "#e11d48"
+        warna = "#22703d" if ("healthy" in label.lower() or "sehat" in label.lower()) else "#d93829"
         x1, y1, x2, y2 = [int(v) + pad for v in coords]
         draw.rectangle([x1, y1, x2, y2], outline=warna, width=4)
         bbox = draw.textbbox((0, 0), teks, font=font)
@@ -66,11 +105,16 @@ if not MODEL_PATH.exists():
 model = load_model(str(MODEL_PATH))
 daftar_kelas = list(model.names.values())
 
-st.title("🍅 Deteksi Penyakit Daun Tomat")
-st.caption("Model: YOLOv8s (CSPDarknet) • 100 Epoch • Pengolahan Citra Digital")
+st.markdown(
+    '<div class="tomato-banner">'
+    "<h1>🍅 Deteksi Penyakit Daun Tomat</h1>"
+    "<p>Model: YOLOv8s (CSPDarknet) • 100 Epoch • Pengolahan Citra Digital</p>"
+    "</div>",
+    unsafe_allow_html=True,
+)
 
 with st.sidebar:
-    st.header("Pengaturan")
+    st.header("🌿 Pengaturan")
     conf = st.slider("Confidence Threshold", 0.10, 0.95, 0.25, 0.05)
     st.divider()
     st.write(f"**Jumlah kelas:** {len(daftar_kelas)}")
@@ -116,6 +160,6 @@ else:
             if "healthy" in lbl.lower() or "sehat" in lbl.lower():
                 st.success(f"**{lbl}** ({jml} area): {cari_info(lbl)}")
             else:
-                st.warning(f"**{lbl}** ({jml} area): {cari_info(lbl)}")
+                st.error(f"**{lbl}** ({jml} area): {cari_info(lbl)}")
     else:
         st.info("Belum ada deteksi di threshold ini. Coba turunkan slider di sidebar.")
